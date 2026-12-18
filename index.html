@@ -204,6 +204,7 @@
   .sync-status{font-size:12px;margin-top:8px;color:var(--muted)}
   .sync-status.ok{color:var(--off)}
   .sync-status.err{color:var(--work)}
+  .sync-times{font-size:11px;margin-top:4px;color:var(--muted)}
 
   .nav-row{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
   .nav-time{font-size:12px;color:var(--muted)}
@@ -319,7 +320,12 @@
     <button class="btn primary small" id="btnSyncSave">Подключить</button>
     <button class="btn small" id="btnSyncPull">Загрузить сейчас</button>
   </div>
+  <div class="modal-actions" style="margin-top:6px">
+    <button class="btn small" id="btnSyncForcePull">⬇️ Загрузить с сервера (принудительно)</button>
+    <button class="btn small" id="btnSyncForcePush">⬆️ Отправить сейчас</button>
+  </div>
   <div class="sync-status" id="syncStatus">Локальный режим</div>
+  <div class="sync-times" id="syncTimes"></div>
 </details>
 
 <!-- БЛОК 5 — СТРАНИЦА ДНЯ -->
@@ -446,6 +452,7 @@ const gridEl      = document.getElementById("grid");
 const weekLabel   = document.getElementById("weekLabel");
 const todayBig    = document.getElementById("todayBig");
 const syncStatusEl= document.getElementById("syncStatus");
+const syncTimesEl = document.getElementById("syncTimes");
 const todayListEl = document.getElementById("todayList");
 const tomorrowListEl = document.getElementById("tomorrowList");
 const forgetInput = document.getElementById("forgetInput");
@@ -469,6 +476,7 @@ const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
 
 let state = { days: {}, buy: [], forget: [], updatedAt: 0 };
 let yandexKey = "";
+let remoteUpdatedAt = 0;
 
 function loadLocal(){
   try{
@@ -486,6 +494,12 @@ function loadLocal(){
 function saveLocal(){
   state.updatedAt = Date.now();
   localStorage.setItem(LS_KEY, JSON.stringify({ state }));
+  updateSyncTimes();
+}
+function updateSyncTimes(){
+  if(!syncTimesEl) return;
+  const fmt = ts => ts ? new Date(ts).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}) : "—";
+  syncTimesEl.textContent = "Локально: " + fmt(state.updatedAt) + " · На сервере: " + fmt(remoteUpdatedAt);
 }
 
 /* ---------- Синхронизация ---------- */
@@ -522,6 +536,8 @@ async function apiPut(){
   });
   if(!res.ok) throw new Error("put "+res.status);
   localStorage.setItem(LS_KEY, JSON.stringify({ state }));
+  updateSyncTimes();
+  console.log("[apiPut] OK, updatedAt =", state.updatedAt);
 }
 async function apiGet(){
   if(!sync.key || !sync.bin) return null;
@@ -538,8 +554,14 @@ function schedulePush(){
   if(!sync.key || !sync.bin) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async ()=>{
-    try{ await apiPut(); setSyncStatus("Сохранено на сервере ✓","ok"); }
-    catch(e){ setSyncStatus("Ошибка сохранения: "+e.message,"err"); }
+    try{
+      await apiPut();
+      setSyncStatus("Сохранено на сервере ✓","ok");
+    }
+    catch(e){
+      console.error("[schedulePush] ошибка:", e);
+      setSyncStatus("Ошибка сохранения: "+e.message,"err");
+    }
   }, 700);
 }
 
@@ -549,6 +571,8 @@ async function pullNow(silent){
     if(!silent) setSyncStatus("Загружаю…");
     const remote = await apiGet();
     if(remote && remote.days){
+      remoteUpdatedAt = remote.updatedAt || 0;
+      updateSyncTimes();
       if((remote.updatedAt||0) > (state.updatedAt||0)){
         state = remote;
         if(!state.buy) state.buy = [];
@@ -562,9 +586,46 @@ async function pullNow(silent){
       }
     }
   }catch(e){
+    console.error("[pullNow] ошибка:", e);
     if(!silent) setSyncStatus("Ошибка загрузки: "+e.message,"err");
   }
 }
+
+async function forcePull(){
+  if(!sync.key || !sync.bin){ setSyncStatus("Нет настроек синхронизации","err"); return; }
+  try{
+    setSyncStatus("Загружаю (принудительно)…");
+    const remote = await apiGet();
+    if(remote && remote.days){
+      remoteUpdatedAt = remote.updatedAt || 0;
+      state = remote;
+      if(!state.buy) state.buy = [];
+      if(!state.forget) state.forget = [];
+      saveLocal();
+      purgePast();
+      renderAll();
+      setSyncStatus("Загружено с сервера (принудительно) ✓","ok");
+    }else{
+      setSyncStatus("На сервере нет данных","err");
+    }
+  }catch(e){
+    console.error("[forcePull] ошибка:", e);
+    setSyncStatus("Ошибка загрузки: "+e.message,"err");
+  }
+}
+
+async function forcePush(){
+  if(!sync.key || !sync.bin){ setSyncStatus("Нет настроек синхронизации","err"); return; }
+  try{
+    setSyncStatus("Отправляю (принудительно)…");
+    await apiPut();
+    setSyncStatus("Отправлено на сервер (принудительно) ✓","ok");
+  }catch(e){
+    console.error("[forcePush] ошибка:", e);
+    setSyncStatus("Ошибка отправки: "+e.message,"err");
+  }
+}
+
 function setSyncStatus(t, cls){
   syncStatusEl.textContent = t;
   syncStatusEl.className = "sync-status " + (cls||"");
@@ -1199,6 +1260,14 @@ document.getElementById("btnSyncPull").addEventListener("click", async ()=>{
   await pullNow(false);
 });
 
+document.getElementById("btnSyncForcePull").addEventListener("click", async ()=>{
+  await forcePull();
+});
+
+document.getElementById("btnSyncForcePush").addEventListener("click", async ()=>{
+  await forcePush();
+});
+
 /* ============================================================
    PWA: баннер
    ============================================================ */
@@ -1260,6 +1329,7 @@ loadLocal();
 loadSyncCfg();
 purgePast();
 renderAll();
+updateSyncTimes();
 
 let lastRenderDay = new Date();
 setInterval(()=>{
