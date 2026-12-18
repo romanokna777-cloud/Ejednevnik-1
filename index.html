@@ -192,6 +192,7 @@
   .entry-card .e-actions .sms{background:#2a2e3a;color:#64b5f6}
   .entry-card .e-actions .wa{background:#1a3a2e;color:#25d366}
   .entry-card .e-actions .tg{background:#1a2e3a;color:#64b5f6}
+  .entry-card .e-actions .max{background:#2a1a3a;color:#b388ff}
 
   .form-title{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
     letter-spacing:.4px;margin:14px 0 8px;border-top:1px solid var(--border);padding-top:12px}
@@ -874,6 +875,7 @@ function renderDayEntries(){
         ${e.phone?`<button class="sms" data-idx="${idx}">💬 Написать</button>`:""}
         ${e.phone?`<button class="wa" data-idx="${idx}">🟢 WhatsApp</button>`:""}
         ${e.phone?`<button class="tg" data-idx="${idx}">✈️ Telegram</button>`:""}
+        ${e.phone?`<button class="max" data-idx="${idx}">🟣 MAX</button>`:""}
       </div>
     </div>
   `).join("");
@@ -901,6 +903,8 @@ entriesBox.addEventListener("click", (ev)=>{
       if(e && e.phone) whatsapp(e.phone);
     }else if(btn.classList.contains("tg")){
       if(e && e.phone) telegram(e.phone);
+    }else if(btn.classList.contains("max")){
+      if(e && e.phone) maxMessenger(e.phone);
     }
     return;
   }
@@ -1005,7 +1009,6 @@ function openNavigator(addr){
 }
 
 function phoneDigits(phone){
-  // оставляем только цифры; если 10 цифр — добавляем 7
   let d = String(phone || "").replace(/\D/g,"");
   if(d.length === 10) d = "7" + d;
   return d;
@@ -1033,6 +1036,12 @@ function telegram(phone){
   const d = phoneDigits(phone);
   if(!d) return;
   window.open("https://t.me/+" + d, "_blank");
+}
+
+function maxMessenger(phone){
+  const d = phoneDigits(phone);
+  if(!d) return;
+  window.open("https://max.ru/+" + d, "_blank");
 }
 
 async function updateNavTime(){
