@@ -403,6 +403,14 @@
 
 <script>
 /* ============================================================
+   ВШИТЫЕ НАСТРОЙКИ СИНХРОНИЗАЦИИ
+   ============================================================ */
+const DEFAULT_SYNC = {
+  key: "$2a$10$krt8vzZ8w0IGdo5NwOx4wOqIwynFAFSOCUR.D1.R9m8KIgHKmW..S",
+  bin: "6b25a0ce1b791d55a1fdc371"
+};
+
+/* ============================================================
    DOM-ЭЛЕМЕНТЫ
    ============================================================ */
 const overlay     = document.getElementById("overlay");
@@ -479,6 +487,12 @@ function saveLocal(){
 let sync = { key:"", bin:"" };
 function loadSyncCfg(){
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
+  // Если в localStorage пусто — подставляем вшитые значения
+  if((!sync.key || !sync.bin) && DEFAULT_SYNC.key && DEFAULT_SYNC.bin){
+    sync.key = DEFAULT_SYNC.key;
+    sync.bin = DEFAULT_SYNC.bin;
+    saveSyncCfg();
+  }
 }
 function saveSyncCfg(){ localStorage.setItem(LS_SYNC, JSON.stringify(sync)); }
 
