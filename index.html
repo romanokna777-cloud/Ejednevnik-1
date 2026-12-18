@@ -108,7 +108,8 @@
     border-radius:6px;font-weight:700;text-transform:none;letter-spacing:0}
   .list-add{display:flex;gap:8px;margin-bottom:10px}
   .list-add input{flex:1;padding:10px 12px;border-radius:12px;border:1.5px solid var(--border);
-    font-size:16px;font-family:inherit;background:var(--field);color:var(--text);}
+    font-size:16px;font-family:inherit;background:var(--field);color:var(--text);
+    min-width:0;}
   .list-add input:focus{outline:none;border-color:var(--today);background:var(--field-focus)}
   .list-add input::placeholder{color:#6a6a72}
   .list-add button{flex-shrink:0}
@@ -144,12 +145,19 @@
   @media(min-width:600px){.overlay{align-items:center}.modal{border-radius:18px;border-bottom:1px solid var(--border)}}
   .modal h3{margin:0 0 4px;font-size:18px}
   .modal .sub{font-size:13px;color:var(--muted);margin-bottom:12px}
-  .field{margin-bottom:12px}
+  .field{margin-bottom:12px;min-width:0}
   .field label{display:block;font-size:12px;font-weight:700;color:var(--muted);
     margin-bottom:4px;text-transform:uppercase}
-  .field input,.field textarea,.field select{width:100%;padding:12px;border-radius:12px;
+  .field input,.field textarea,.field select{width:100%;max-width:100%;min-width:0;
+    padding:12px;border-radius:12px;
     border:1.5px solid var(--border);font-size:16px;font-family:inherit;
-    background:var(--field);color:var(--text);}
+    background:var(--field);color:var(--text);
+    -webkit-appearance:none;appearance:none;}
+  .field input[type="time"],
+  .field input[type="tel"],
+  .field input[type="number"]{
+    -webkit-appearance:none;appearance:none;
+  }
   .field input:focus,.field textarea:focus,.field select:focus{outline:none;
     border-color:var(--today);background:var(--field-focus)}
   .field textarea{min-height:70px;resize:vertical}
@@ -170,6 +178,7 @@
   .entry-card:active{transform:scale(.99)}
   .entry-card.selected{border-color:var(--today);background:#1a2e3a}
   .entry-card .e-title{font-size:15px;font-weight:700;line-height:1.3;white-space:pre-wrap;word-break:break-word}
+  .entry-card .e-name{font-size:13px;font-weight:700;color:var(--today);margin-top:2px}
   .entry-card .e-text{font-size:14px;line-height:1.3;white-space:pre-wrap;word-break:break-word;margin-top:2px;color:#c8c8ce}
   .entry-card .e-meta{font-size:12px;color:var(--muted);margin-top:3px}
   .entry-card .e-money{font-size:13px;color:var(--money);font-weight:700;margin-top:3px}
@@ -208,7 +217,6 @@
     padding:3px 9px;border-radius:10px;
   }
 
-  /* PWA-баннер */
   .install-banner{
     display:none;position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));
     background:var(--card);border:1px solid var(--border);border-radius:14px;
@@ -327,6 +335,10 @@
     <div class="form-title" id="formTitle">Новая запись</div>
 
     <div class="field">
+      <label>Имя (заказчик / контакт)</label>
+      <input id="fName" placeholder="Например: Анатолий">
+    </div>
+    <div class="field">
       <label>Название задачи (видно в календаре)</label>
       <input id="fTitle" placeholder="Например: Монтаж Мытищи">
     </div>
@@ -348,7 +360,7 @@
       <div class="field"><label>Остаток</label><input id="fRest" type="number" inputmode="decimal" placeholder="0" readonly></div>
     </div>
     <div class="row2">
-      <div class="field"><label>Телефон</label><input id="fPhone" type="tel" placeholder="+7 ..."></div>
+      <div class="field"><label>Телефон</label><input id="fPhone" type="tel" placeholder="+7 ..." inputmode="tel"></div>
       <div class="field"><label>Время</label><input id="fTime" type="time"></div>
     </div>
     <div class="field"><label>Заметка</label><input id="fNote" placeholder="Дополнительно"></div>
@@ -398,6 +410,7 @@ const modalTitle  = document.getElementById("modalTitle");
 const modalSub    = document.getElementById("modalSub");
 const entriesBox  = document.getElementById("entriesBox");
 const formTitle   = document.getElementById("formTitle");
+const fName       = document.getElementById("fName");
 const fTitle      = document.getElementById("fTitle");
 const fText       = document.getElementById("fText");
 const fAddr       = document.getElementById("fAddr");
@@ -609,6 +622,7 @@ function renderDayList(listEl, iso, emptyText){
       <div class="txt">
         <div class="title">${escapeHtml(e.title || e.text || "—")}</div>
         <div class="details">
+          ${e.name?`<div class="meta">👤 ${escapeHtml(e.name)}</div>`:""}
           ${e.text?`<div>${escapeHtml(e.text)}</div>`:""}
           ${e.addr?`<div class="meta">📍 ${escapeHtml(e.addr)}</div>`:""}
           ${e.phone?`<div class="meta">📞 ${escapeHtml(e.phone)}</div>`:""}
@@ -823,6 +837,7 @@ function renderDayEntries(){
   entriesBox.innerHTML = d.entries.map((e,idx)=>`
     <div class="entry-card ${editingEntryIndex===idx?'selected':''}" data-idx="${idx}">
       ${e.title?`<div class="e-title">${escapeHtml(e.title)}</div>`:""}
+      ${e.name?`<div class="e-name">👤 ${escapeHtml(e.name)}</div>`:""}
       ${e.text?`<div class="e-text">${escapeHtml(e.text)}</div>`:""}
       ${e.addr?`<div class="e-meta">📍 ${escapeHtml(e.addr)}</div>`:""}
       ${e.phone?`<div class="e-meta">📞 ${escapeHtml(e.phone)}</div>`:""}
@@ -864,6 +879,7 @@ function selectEntry(idx){
   if(!d || !d.entries || !d.entries[idx]) return;
   editingEntryIndex = idx;
   const e = d.entries[idx];
+  fName.value = e.name||"";
   fTitle.value = e.title||"";
   fText.value = e.text||"";
   fAddr.value = e.addr||"";
@@ -880,6 +896,7 @@ function selectEntry(idx){
 }
 
 function clearForm(){
+  fName.value = "";
   fTitle.value = "";
   fText.value = "";
   fAddr.value = "";
@@ -918,19 +935,37 @@ function recalcRest(){
 fTotal.addEventListener("input", recalcRest);
 fAdvance.addEventListener("input", recalcRest);
 
-fPhone.addEventListener("focus", ()=>{
-  if(!fPhone.value.trim()) fPhone.value = "+7 ";
-});
-fPhone.addEventListener("input", ()=>{
-  let digits = fPhone.value.replace(/\D/g,"");
+/* --- Маска телефона +7: исправленная вставка --- */
+function formatPhone(raw){
+  let digits = String(raw || "").replace(/\D/g,"");
+  // убираем ведущую 7 (если это +7 / 7 / 8 — считаем как российский код)
   if(digits.startsWith("7")) digits = digits.slice(1);
+  else if(digits.startsWith("8") && digits.length > 1) digits = digits.slice(1);
   digits = digits.slice(0,10);
   let res = "+7 ";
   if(digits.length>0) res += digits.slice(0,3);
   if(digits.length>3) res += " " + digits.slice(3,6);
   if(digits.length>6) res += "-" + digits.slice(6,8);
   if(digits.length>8) res += "-" + digits.slice(8,10);
-  fPhone.value = res;
+  return res;
+}
+
+fPhone.addEventListener("focus", ()=>{
+  if(!fPhone.value.trim()) fPhone.value = "+7 ";
+});
+
+fPhone.addEventListener("input", ()=>{
+  // сохраняем позицию курсора не нужно — при вводе с конца всё ок
+  fPhone.value = formatPhone(fPhone.value);
+});
+
+fPhone.addEventListener("paste", (ev)=>{
+  // перехватываем вставку, чтобы не потерять последнюю цифру
+  ev.preventDefault();
+  const text = (ev.clipboardData || window.clipboardData).getData("text");
+  fPhone.value = formatPhone(text);
+  // ставим курсор в конец
+  setTimeout(()=>{ try{ fPhone.setSelectionRange(fPhone.value.length, fPhone.value.length); }catch(e){} }, 0);
 });
 
 function openNavigator(addr){
@@ -1003,6 +1038,7 @@ btnSave.addEventListener("click", ()=>{
   const rest = (total === "" && advance === "") ? "" : (Number(total||0) - Number(advance||0));
 
   const entry = {
+    name: fName.value.trim(),
     title: fTitle.value.trim(),
     text: fText.value.trim(),
     addr: fAddr.value.trim(),
@@ -1014,7 +1050,7 @@ btnSave.addEventListener("click", ()=>{
     note: fNote.value.trim()
   };
 
-  const isEmpty = !entry.title && !entry.text && !entry.addr && !entry.phone && !entry.note
+  const isEmpty = !entry.name && !entry.title && !entry.text && !entry.addr && !entry.phone && !entry.note
                   && entry.total === "" && entry.advance === "";
   if(isEmpty){
     alert("Заполните хотя бы одно поле");
@@ -1134,13 +1170,11 @@ document.getElementById("installYes").addEventListener("click", async ()=>{
     }
     deferredInstallPrompt = null;
   }else{
-    // iOS или браузер без beforeinstallprompt — показываем инструкцию
     document.getElementById("installHint").textContent =
       "В меню браузера выберите «На главный экран» / «Установить приложение»";
   }
 });
 
-// Показ баннера на мобильных, если ещё не отказывались
 setTimeout(()=>{
   if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)){
     if(localStorage.getItem(LS_INSTALL_DISMISSED) !== "1"){
