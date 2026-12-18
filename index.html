@@ -188,6 +188,10 @@
   .entry-card .e-actions .edit{background:#1a2e3a;color:var(--today)}
   .entry-card .e-actions .del{background:#3a1a1a;color:#ff6b6b}
   .entry-card .e-actions .nav{background:#1a3a2e;color:#66bb6a}
+  .entry-card .e-actions .call{background:#1a3a2e;color:#66bb6a}
+  .entry-card .e-actions .sms{background:#2a2e3a;color:#64b5f6}
+  .entry-card .e-actions .wa{background:#1a3a2e;color:#25d366}
+  .entry-card .e-actions .tg{background:#1a2e3a;color:#64b5f6}
 
   .form-title{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
     letter-spacing:.4px;margin:14px 0 8px;border-top:1px solid var(--border);padding-top:12px}
@@ -487,7 +491,6 @@ function saveLocal(){
 let sync = { key:"", bin:"" };
 function loadSyncCfg(){
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
-  // Если в localStorage пусто — подставляем вшитые значения
   if((!sync.key || !sync.bin) && DEFAULT_SYNC.key && DEFAULT_SYNC.bin){
     sync.key = DEFAULT_SYNC.key;
     sync.bin = DEFAULT_SYNC.bin;
@@ -867,6 +870,10 @@ function renderDayEntries(){
         <button class="edit" data-idx="${idx}">✏️ Изменить</button>
         <button class="del" data-idx="${idx}">🗑 Удалить</button>
         ${e.addr?`<button class="nav" data-idx="${idx}">🚕 Поехали</button>`:""}
+        ${e.phone?`<button class="call" data-idx="${idx}">📞 Позвонить</button>`:""}
+        ${e.phone?`<button class="sms" data-idx="${idx}">💬 Написать</button>`:""}
+        ${e.phone?`<button class="wa" data-idx="${idx}">🟢 WhatsApp</button>`:""}
+        ${e.phone?`<button class="tg" data-idx="${idx}">✈️ Telegram</button>`:""}
       </div>
     </div>
   `).join("");
@@ -877,13 +884,23 @@ entriesBox.addEventListener("click", (ev)=>{
   if(btn){
     ev.stopPropagation();
     const idx = Number(btn.dataset.idx);
+    const d = state.days[editingISO];
+    const e = d && d.entries ? d.entries[idx] : null;
+
     if(btn.classList.contains("edit")){
       selectEntry(idx);
     }else if(btn.classList.contains("del")){
       deleteEntry(idx);
     }else if(btn.classList.contains("nav")){
-      const d = state.days[editingISO];
-      if(d && d.entries[idx] && d.entries[idx].addr) openNavigator(d.entries[idx].addr);
+      if(e && e.addr) openNavigator(e.addr);
+    }else if(btn.classList.contains("call")){
+      if(e && e.phone) callPhone(e.phone);
+    }else if(btn.classList.contains("sms")){
+      if(e && e.phone) smsPhone(e.phone);
+    }else if(btn.classList.contains("wa")){
+      if(e && e.phone) whatsapp(e.phone);
+    }else if(btn.classList.contains("tg")){
+      if(e && e.phone) telegram(e.phone);
     }
     return;
   }
@@ -980,10 +997,42 @@ fPhone.addEventListener("paste", (ev)=>{
   setTimeout(()=>{ try{ fPhone.setSelectionRange(fPhone.value.length, fPhone.value.length); }catch(e){} }, 0);
 });
 
+/* --- Действия --- */
 function openNavigator(addr){
   const q = encodeURIComponent(addr);
   const url = "https://yandex.ru/navi/?text=" + q;
   window.open(url, "_blank");
+}
+
+function phoneDigits(phone){
+  // оставляем только цифры; если 10 цифр — добавляем 7
+  let d = String(phone || "").replace(/\D/g,"");
+  if(d.length === 10) d = "7" + d;
+  return d;
+}
+
+function callPhone(phone){
+  const d = phoneDigits(phone);
+  if(!d) return;
+  window.location.href = "tel:+" + d;
+}
+
+function smsPhone(phone){
+  const d = phoneDigits(phone);
+  if(!d) return;
+  window.location.href = "sms:+" + d;
+}
+
+function whatsapp(phone){
+  const d = phoneDigits(phone);
+  if(!d) return;
+  window.open("https://wa.me/" + d, "_blank");
+}
+
+function telegram(phone){
+  const d = phoneDigits(phone);
+  if(!d) return;
+  window.open("https://t.me/+" + d, "_blank");
 }
 
 async function updateNavTime(){
