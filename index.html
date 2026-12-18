@@ -561,6 +561,13 @@ function fromISO(s){ const p=s.split("-").map(Number); return new Date(p[0],p[1]
 function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
 function startOfMonth(d){ return new Date(d.getFullYear(), d.getMonth(), 1); }
 function addMonths(d,n){ return new Date(d.getFullYear(), d.getMonth()+n, 1); }
+function startOfWeek(d){
+  const x = new Date(d);
+  const dow = (x.getDay()+6)%7; // 0=пн
+  x.setDate(x.getDate() - dow);
+  x.setHours(0,0,0,0);
+  return x;
+}
 
 const DOW = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
 const MONTHS = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
@@ -601,6 +608,7 @@ function fmtMoney(v){
    РЕНДЕР
    ============================================================ */
 let currentMonthStart = startOfMonth(new Date());
+let currentWeekStart = startOfWeek(new Date()); // верхняя строка — всегда текущая неделя
 
 function renderHeader(){
   const today = new Date();
@@ -646,40 +654,40 @@ function renderGrid(){
   const today = new Date(); today.setHours(0,0,0,0);
   const todayISO = toISO(today);
 
-  const ms = currentMonthStart;
-  weekLabel.textContent = MONTHS_NOM[ms.getMonth()] + " " + ms.getFullYear();
-
-  const first = startOfMonth(ms);
-  const firstDow = (first.getDay()+6)%7;
-  const gridStart = addDays(first, -firstDow);
+  // Верхняя строка — всегда текущая неделя (или ближайшая будущая, если сегодня в конце месяца)
+  const ws = startOfWeek(new Date());
+  const we = addDays(ws, 6);
+  weekLabel.textContent = MONTHS_NOM[ws.getMonth()] + " " + ws.getFullYear();
 
   let html = "";
   DOW.forEach(d=>{ html += `<div class="dow">${d}</div>`; });
 
-  for(let i=0;i<28;i++){
-    const dt = addDays(gridStart, i);
-    const iso = toISO(dt);
-    const inMonth = dt.getMonth()===ms.getMonth();
-    const type = dayTypeOf(iso);
-    const entries = (state.days[iso] && state.days[iso].entries) || [];
-    const isToday = iso===todayISO;
+  // Рисуем 4 недели, начиная с текущей
+  for(let w=0; w<4; w++){
+    for(let d=0; d<7; d++){
+      const dt = addDays(ws, w*7 + d);
+      const iso = toISO(dt);
+      const type = dayTypeOf(iso);
+      const entries = (state.days[iso] && state.days[iso].entries) || [];
+      const isToday = iso===todayISO;
 
-    let miniHtml = "";
-    if(entries.length){
-      miniHtml = `<div class="mini">` +
-        entries.map(e=>{
-          const label = (e.title || e.text || "—").slice(0,40);
-          return `<div class="mini-item">${escapeHtml(label)}</div>`;
-        }).join("") +
-      `</div>`;
+      let miniHtml = "";
+      if(entries.length){
+        miniHtml = `<div class="mini">` +
+          entries.map(e=>{
+            const label = (e.title || e.text || "—").slice(0,40);
+            return `<div class="mini-item">${escapeHtml(label)}</div>`;
+          }).join("") +
+        `</div>`;
+      }
+
+      html += `
+        <div class="cell ${type||""} ${isToday?'today':''}" data-iso="${iso}">
+          <div class="num">${dt.getDate()}</div>
+          ${miniHtml}
+          ${entries.length?`<div class="cnt">${entries.length} зап.</div>`:""}
+        </div>`;
     }
-
-    html += `
-      <div class="cell ${type||""} ${isToday?'today':''} ${inMonth?'':'other'}" data-iso="${iso}">
-        <div class="num">${dt.getDate()}</div>
-        ${miniHtml}
-        ${entries.length?`<div class="cnt">${entries.length} зап.</div>`:""}
-      </div>`;
   }
   gridEl.innerHTML = html;
 
@@ -938,7 +946,6 @@ fAdvance.addEventListener("input", recalcRest);
 /* --- Маска телефона +7: исправленная вставка --- */
 function formatPhone(raw){
   let digits = String(raw || "").replace(/\D/g,"");
-  // убираем ведущую 7 (если это +7 / 7 / 8 — считаем как российский код)
   if(digits.startsWith("7")) digits = digits.slice(1);
   else if(digits.startsWith("8") && digits.length > 1) digits = digits.slice(1);
   digits = digits.slice(0,10);
@@ -955,16 +962,13 @@ fPhone.addEventListener("focus", ()=>{
 });
 
 fPhone.addEventListener("input", ()=>{
-  // сохраняем позицию курсора не нужно — при вводе с конца всё ок
   fPhone.value = formatPhone(fPhone.value);
 });
 
 fPhone.addEventListener("paste", (ev)=>{
-  // перехватываем вставку, чтобы не потерять последнюю цифру
   ev.preventDefault();
   const text = (ev.clipboardData || window.clipboardData).getData("text");
   fPhone.value = formatPhone(text);
-  // ставим курсор в конец
   setTimeout(()=>{ try{ fPhone.setSelectionRange(fPhone.value.length, fPhone.value.length); }catch(e){} }, 0);
 });
 
@@ -1086,11 +1090,11 @@ function deleteEntry(idx){
    НАВИГАЦИЯ
    ============================================================ */
 btnPrev.addEventListener("click", ()=>{
-  currentMonthStart = addMonths(currentMonthStart, -1);
+  currentWeekStart = addDays(currentWeekStart, -7);
   renderGrid();
 });
 btnNext.addEventListener("click", ()=>{
-  currentMonthStart = addMonths(currentMonthStart, 1);
+  currentWeekStart = addDays(currentWeekStart, 7);
   renderGrid();
 });
 
@@ -1130,7 +1134,7 @@ document.getElementById("btnSyncPull").addEventListener("click", async ()=>{
 });
 
 /* ============================================================
-   PWA: баннер "Добавить на главный экран"
+   PWA: баннер
    ============================================================ */
 let deferredInstallPrompt = null;
 
@@ -1191,7 +1195,18 @@ loadSyncCfg();
 purgePast();
 renderAll();
 
-setInterval(()=>{ purgePast(); renderAll(); }, 60*60*1000);
+/* Автообновление раз в минуту — чтобы в полночь «сегодня» переехало в верхний ряд */
+setInterval(()=>{
+  const now = new Date();
+  if(toISO(now) !== toISO(new Date(lastRenderDay))){
+    lastRenderDay = now;
+    purgePast();
+    renderAll();
+  }
+}, 60*1000);
+
+let lastRenderDay = new Date();
+
 document.addEventListener("visibilitychange", ()=>{
   if(!document.hidden){ purgePast(); renderAll(); pullNow(true); }
 });
