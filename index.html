@@ -55,6 +55,7 @@
     text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px}
   .today-box .badge-live{font-size:10px;background:#1a2e3a;color:var(--today);padding:2px 6px;
     border-radius:6px;font-weight:700;text-transform:none;letter-spacing:0}
+  .today-box .list-wrap{max-height:30vh;overflow:auto}
 
   .task{
     display:flex;gap:10px;align-items:flex-start;padding:8px 12px;border-radius:12px;
@@ -253,6 +254,7 @@
     .modal-actions .btn{min-height:46px}
     .entry-card{padding:12px}
     .entry-card .e-actions button{padding:8px 12px;font-size:13px;min-height:38px}
+    .today-box .list-wrap{max-height:26vh}
   }
   @media(max-width:360px){
     .grid{gap:4px}
@@ -264,36 +266,32 @@
 </head>
 <body>
 
-<!-- БЛОК 1 — ШАПКА -->
 <header>
   <div class="top-row">
     <div>
       <h1>График работ</h1>
       <div class="date-big" id="todayBig"></div>
     </div>
+    <button class="btn small" id="btnTodayTop">Сегодня</button>
   </div>
 
-  <!-- БЛОК 2 -->
   <div class="today-box">
     <h2>Задачи на сегодня <span class="badge-live" id="syncLive">авто</span></h2>
-    <div id="todayList"></div>
+    <div class="list-wrap" id="todayList"></div>
   </div>
 
-  <!-- БЛОК 3 -->
   <div class="today-box" style="margin-top:10px">
     <h2>Задачи на завтра</h2>
-    <div id="tomorrowList"></div>
+    <div class="list-wrap" id="tomorrowList"></div>
   </div>
 </header>
 
-<!-- БЛОК 6 — КНОПКА "КУПИТЬ" -->
 <div class="buy-trigger" id="buyTrigger">
   <span class="ico">🛒</span>
   <span class="lbl">Купить</span>
   <span class="cnt" id="buyCount">0</span>
 </div>
 
-<!-- БЛОК 4 — КАЛЕНДАРЬ -->
 <div class="week-nav">
   <button class="btn small" id="btnPrev">‹ Неделя</button>
   <div class="week-label" id="weekLabel"></div>
@@ -301,7 +299,6 @@
 </div>
 <div class="grid" id="grid"></div>
 
-<!-- БЛОК 7 — НЕ ЗАБЫТЬ -->
 <div class="list-block" id="forgetBlock">
   <h2>📌 Не забыть <span class="badge-live">авто</span></h2>
   <div class="list-add">
@@ -311,7 +308,6 @@
   <div class="list-items" id="forgetList"></div>
 </div>
 
-<!-- БЛОК СИНХРОНИЗАЦИИ -->
 <details class="sync-box">
   <summary>⚙️ Синхронизация (Cloud.ru S3)</summary>
   <div class="field"><label>Bucket</label><input id="syncBucket" placeholder="grafik-works"></div>
@@ -330,7 +326,6 @@
   <div class="sync-times" id="syncTimes"></div>
 </details>
 
-<!-- БЛОК 5 — СТРАНИЦА ДНЯ -->
 <div class="overlay" id="overlay">
   <div class="modal" id="modal">
     <h3 id="modalTitle">День</h3>
@@ -385,7 +380,6 @@
   </div>
 </div>
 
-<!-- БЛОК 6 — ОКНО "КУПИТЬ" -->
 <div class="overlay" id="buyOverlay">
   <div class="modal" id="buyModal">
     <h3>🛒 Купить</h3>
@@ -404,7 +398,6 @@
   </div>
 </div>
 
-<!-- PWA-баннер -->
 <div class="install-banner" id="installBanner">
   <div class="txt">
     <b>Добавить на главный экран?</b><br>
@@ -416,7 +409,7 @@
 
 <script>
 /* ============================================================
-   ВШИТЫЕ НАСТРОЙКИ СИНХРОНИЗАЦИИ (Cloud.ru S3)
+   НАСТРОЙКИ СИНХРОНИЗАЦИИ (Cloud.ru S3) — зашиты и подставляются сами
    ============================================================ */
 const DEFAULT_S3 = {
   bucket: "grafik-works",
@@ -427,9 +420,6 @@ const DEFAULT_S3 = {
   region: "ru-central-1"
 };
 
-/* ============================================================
-   DOM-ЭЛЕМЕНТЫ
-   ============================================================ */
 const overlay     = document.getElementById("overlay");
 const modalTitle  = document.getElementById("modalTitle");
 const modalSub    = document.getElementById("modalSub");
@@ -454,6 +444,7 @@ const typeWork    = document.getElementById("typeWork");
 const typeOff     = document.getElementById("typeOff");
 const btnPrev     = document.getElementById("btnPrev");
 const btnNext     = document.getElementById("btnNext");
+const btnTodayTop = document.getElementById("btnTodayTop");
 const gridEl      = document.getElementById("grid");
 const weekLabel   = document.getElementById("weekLabel");
 const todayBig    = document.getElementById("todayBig");
@@ -472,11 +463,8 @@ const buyAdd      = document.getElementById("buyAdd");
 const buyList     = document.getElementById("buyList");
 const buyClose    = document.getElementById("buyClose");
 
-/* ============================================================
-   ХРАНИЛИЩЕ
-   ============================================================ */
-const LS_KEY = "grafik_works_v19";
-const LS_SYNC = "grafik_sync_s3_v4";
+const LS_KEY = "grafik_works_v21";
+const LS_SYNC = "grafik_sync_s3_v6";
 const LS_OLD_SYNC = "grafik_sync_v19";
 const LS_YK = "grafik_yandex_key";
 const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
@@ -509,18 +497,18 @@ function updateSyncTimes(){
   syncTimesEl.textContent = "Локально: " + fmt(state.updatedAt) + " · На сервере: " + fmt(remoteUpdatedAt);
 }
 
-/* ============================================================
-   СИНХРОНИЗАЦИЯ Cloud.ru S3 (AWS Signature V4)
-   ============================================================ */
 let sync = { bucket:"", keyId:"", keySecret:"", tenantId:"", endpoint:"", region:"" };
 
 function loadSyncCfg(){
   try{ localStorage.removeItem(LS_OLD_SYNC); }catch(e){}
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
+  // Автоподстановка зашитых ключей при первом запуске или если поля пустые
   if(!sync.bucket || !sync.keyId || !sync.keySecret || !sync.tenantId){
     sync = { ...DEFAULT_S3 };
     saveSyncCfg();
   }
+  if(!sync.endpoint) sync.endpoint = "https://s3.cloud.ru";
+  if(!sync.region) sync.region = "ru-central-1";
   const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.value = val || ""; };
   setVal("syncBucket", sync.bucket);
   setVal("syncKeyId", sync.keyId);
@@ -552,41 +540,28 @@ async function signS3Request(method, path, body){
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0,8);
-
   const payloadHash = body ? await sha256Hex(body) : await sha256Hex("");
-
   const canonicalHeaders =
     "host:" + host + "\n" +
     "x-amz-content-sha256:" + payloadHash + "\n" +
     "x-amz-date:" + amzDate + "\n";
   const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
-
   const canonicalRequest =
-    method + "\n" +
-    path + "\n" +
-    "" + "\n" +
-    canonicalHeaders + "\n" +
-    signedHeaders + "\n" +
-    payloadHash;
-
+    method + "\n" + path + "\n" + "" + "\n" +
+    canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
   const credentialScope = dateStamp + "/" + region + "/" + service + "/aws4_request";
   const stringToSign =
-    "AWS4-HMAC-SHA256\n" +
-    amzDate + "\n" +
-    credentialScope + "\n" +
+    "AWS4-HMAC-SHA256\n" + amzDate + "\n" + credentialScope + "\n" +
     await sha256Hex(canonicalRequest);
-
   const kDate = await hmac("AWS4" + secretKey, dateStamp);
   const kRegion = await hmac(kDate, region);
   const kService = await hmac(kRegion, service);
   const kSigning = await hmac(kService, "aws4_request");
   const signature = await hmac(kSigning, stringToSign);
-
   const authorization =
     "AWS4-HMAC-SHA256 Credential=" + accessKey + "/" + credentialScope +
     ", SignedHeaders=" + signedHeaders +
     ", Signature=" + signature;
-
   return {
     "Authorization": authorization,
     "x-amz-date": amzDate,
@@ -595,12 +570,8 @@ async function signS3Request(method, path, body){
   };
 }
 
-function s3Url(){
-  return sync.endpoint.replace(/\/$/,"") + "/" + sync.bucket + "/state.json";
-}
-function s3Path(){
-  return "/" + sync.bucket + "/state.json";
-}
+function s3Url(){ return sync.endpoint.replace(/\/$/,"") + "/" + sync.bucket + "/state.json"; }
+function s3Path(){ return "/" + sync.bucket + "/state.json"; }
 
 async function apiGet(){
   if(!sync.bucket || !sync.keyId || !sync.keySecret) return null;
@@ -622,7 +593,6 @@ async function apiPut(){
   if(!res.ok) throw new Error("put "+res.status);
   localStorage.setItem(LS_KEY, JSON.stringify({ state }));
   updateSyncTimes();
-  console.log("[apiPut] OK, updatedAt =", state.updatedAt);
 }
 
 let syncTimer=null;
@@ -630,14 +600,8 @@ function schedulePush(){
   if(!sync.bucket || !sync.keyId || !sync.keySecret) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async ()=>{
-    try{
-      await apiPut();
-      setSyncStatus("Сохранено на сервере ✓","ok");
-    }
-    catch(e){
-      console.error("[schedulePush] ошибка:", e);
-      setSyncStatus("Ошибка сохранения: "+e.message,"err");
-    }
+    try{ await apiPut(); setSyncStatus("Сохранено на сервере ✓","ok"); }
+    catch(e){ setSyncStatus("Ошибка сохранения: "+e.message,"err"); }
   }, 700);
 }
 
@@ -693,7 +657,6 @@ async function pullNow(silent){
       }
     }
   }catch(e){
-    console.error("[pullNow] ошибка:", e);
     if(!silent) setSyncStatus("Ошибка загрузки: "+e.message,"err");
   }
 }
@@ -715,7 +678,6 @@ async function forcePull(){
       setSyncStatus("На сервере нет данных","err");
     }
   }catch(e){
-    console.error("[forcePull] ошибка:", e);
     setSyncStatus("Ошибка загрузки: "+e.message,"err");
   }
 }
@@ -727,7 +689,6 @@ async function forcePush(){
     await apiPut();
     setSyncStatus("Выгружено на сервер ✓","ok");
   }catch(e){
-    console.error("[forcePush] ошибка:", e);
     setSyncStatus("Ошибка выгрузки: "+e.message,"err");
   }
 }
@@ -783,7 +744,6 @@ function fmtMoney(v){
   return n.toLocaleString("ru-RU") + " ₽";
 }
 
-let currentMonthStart = startOfMonth(new Date());
 let currentWeekStart = startOfWeek(new Date());
 let userWeekChanged = false;
 
@@ -821,9 +781,7 @@ function renderDayList(listEl, iso, emptyText){
   `).join("");
 
   listEl.querySelectorAll(".task").forEach(card=>{
-    card.addEventListener("click", ()=>{
-      card.classList.toggle("open");
-    });
+    card.addEventListener("click", ()=>{ card.classList.toggle("open"); });
   });
 }
 
@@ -838,6 +796,7 @@ function renderGrid(){
   let html = "";
   DOW.forEach(d=>{ html += `<div class="dow">${d}</div>`; });
 
+  // 4 недели = 28 дней (как в исходном рабочем файле)
   for(let w=0; w<4; w++){
     for(let d=0; d<7; d++){
       const dt = addDays(ws, w*7 + d);
@@ -933,20 +892,11 @@ forgetAdd.addEventListener("click", ()=>{
   saveLocal(); renderForget(); schedulePush();
   forgetInput.focus();
 });
-forgetInput.addEventListener("keydown", (e)=>{
-  if(e.key === "Enter"){ forgetAdd.click(); }
-});
+forgetInput.addEventListener("keydown", (e)=>{ if(e.key === "Enter"){ forgetAdd.click(); } });
 
-buyTrigger.addEventListener("click", ()=>{
-  buyOverlay.classList.add("show");
-  buyInput.focus();
-});
-buyClose.addEventListener("click", ()=>{
-  buyOverlay.classList.remove("show");
-});
-buyOverlay.addEventListener("click", (ev)=>{
-  if(ev.target === buyOverlay) buyOverlay.classList.remove("show");
-});
+buyTrigger.addEventListener("click", ()=>{ buyOverlay.classList.add("show"); buyInput.focus(); });
+buyClose.addEventListener("click", ()=>{ buyOverlay.classList.remove("show"); });
+buyOverlay.addEventListener("click", (ev)=>{ if(ev.target === buyOverlay) buyOverlay.classList.remove("show"); });
 
 buyAdd.addEventListener("click", ()=>{
   const v = buyInput.value.trim();
@@ -956,9 +906,7 @@ buyAdd.addEventListener("click", ()=>{
   saveLocal(); renderBuy(); schedulePush();
   buyInput.focus();
 });
-buyInput.addEventListener("keydown", (e)=>{
-  if(e.key === "Enter"){ buyAdd.click(); }
-});
+buyInput.addEventListener("keydown", (e)=>{ if(e.key === "Enter"){ buyAdd.click(); } });
 
 buyList.addEventListener("click", (ev)=>{
   const btn = ev.target.closest("button");
@@ -1043,30 +991,18 @@ entriesBox.addEventListener("click", (ev)=>{
     const idx = Number(btn.dataset.idx);
     const d = state.days[editingISO];
     const e = d && d.entries ? d.entries[idx] : null;
-
-    if(btn.classList.contains("edit")){
-      selectEntry(idx);
-    }else if(btn.classList.contains("del")){
-      deleteEntry(idx);
-    }else if(btn.classList.contains("nav")){
-      if(e && e.addr) openNavigator(e.addr);
-    }else if(btn.classList.contains("call")){
-      if(e && e.phone) callPhone(e.phone);
-    }else if(btn.classList.contains("sms")){
-      if(e && e.phone) smsPhone(e.phone);
-    }else if(btn.classList.contains("wa")){
-      if(e && e.phone) whatsapp(e.phone);
-    }else if(btn.classList.contains("tg")){
-      if(e && e.phone) telegram(e.phone);
-    }else if(btn.classList.contains("max")){
-      if(e && e.phone) maxMessenger(e.phone);
-    }
+    if(btn.classList.contains("edit")){ selectEntry(idx); }
+    else if(btn.classList.contains("del")){ deleteEntry(idx); }
+    else if(btn.classList.contains("nav")){ if(e && e.addr) openNavigator(e.addr); }
+    else if(btn.classList.contains("call")){ if(e && e.phone) callPhone(e.phone); }
+    else if(btn.classList.contains("sms")){ if(e && e.phone) smsPhone(e.phone); }
+    else if(btn.classList.contains("wa")){ if(e && e.phone) whatsapp(e.phone); }
+    else if(btn.classList.contains("tg")){ if(e && e.phone) telegram(e.phone); }
+    else if(btn.classList.contains("max")){ if(e && e.phone) maxMessenger(e.phone); }
     return;
   }
   const card = ev.target.closest(".entry-card");
-  if(card){
-    selectEntry(Number(card.dataset.idx));
-  }
+  if(card){ selectEntry(Number(card.dataset.idx)); }
 });
 
 function selectEntry(idx){
@@ -1143,12 +1079,8 @@ function formatPhone(raw){
   return res;
 }
 
-fPhone.addEventListener("focus", ()=>{
-  if(!fPhone.value.trim()) fPhone.value = "+7 ";
-});
-fPhone.addEventListener("input", ()=>{
-  fPhone.value = formatPhone(fPhone.value);
-});
+fPhone.addEventListener("focus", ()=>{ if(!fPhone.value.trim()) fPhone.value = "+7 "; });
+fPhone.addEventListener("input", ()=>{ fPhone.value = formatPhone(fPhone.value); });
 fPhone.addEventListener("paste", (ev)=>{
   ev.preventDefault();
   const text = (ev.clipboardData || window.clipboardData).getData("text");
@@ -1167,36 +1099,11 @@ function phoneDigits(phone){
   if(d.length === 10) d = "7" + d;
   return d;
 }
-
-function callPhone(phone){
-  const d = phoneDigits(phone);
-  if(!d) return;
-  window.location.href = "tel:+" + d;
-}
-
-function smsPhone(phone){
-  const d = phoneDigits(phone);
-  if(!d) return;
-  window.location.href = "sms:+" + d;
-}
-
-function whatsapp(phone){
-  const d = phoneDigits(phone);
-  if(!d) return;
-  window.open("https://wa.me/" + d, "_blank");
-}
-
-function telegram(phone){
-  const d = phoneDigits(phone);
-  if(!d) return;
-  window.open("https://t.me/+" + d, "_blank");
-}
-
-function maxMessenger(phone){
-  const d = phoneDigits(phone);
-  if(!d) return;
-  window.open("https://max.ru/+" + d, "_blank");
-}
+function callPhone(phone){ const d = phoneDigits(phone); if(!d) return; window.location.href = "tel:+" + d; }
+function smsPhone(phone){ const d = phoneDigits(phone); if(!d) return; window.location.href = "sms:+" + d; }
+function whatsapp(phone){ const d = phoneDigits(phone); if(!d) return; window.open("https://wa.me/" + d, "_blank"); }
+function telegram(phone){ const d = phoneDigits(phone); if(!d) return; window.open("https://t.me/+" + d, "_blank"); }
+function maxMessenger(phone){ const d = phoneDigits(phone); if(!d) return; window.open("https://max.ru/+" + d, "_blank"); }
 
 async function updateNavTime(){
   const addr = fAddr.value.trim();
@@ -1214,10 +1121,7 @@ async function updateNavTime(){
     if(!res.ok) throw new Error("geocode "+res.status);
     const j = await res.json();
     const members = j.response?.GeoObjectCollection?.featureMember;
-    if(!members || !members.length){
-      navTime.textContent = "Адрес не найден — нажмите «Поехали»";
-      return;
-    }
+    if(!members || !members.length){ navTime.textContent = "Адрес не найден — нажмите «Поехали»"; return; }
     navTime.textContent = "Адрес найден — нажмите «Поехали» для маршрута";
   }catch(e){
     navTime.textContent = "Не удалось получить время — нажмите «Поехали»";
@@ -1227,23 +1131,15 @@ fAddr.addEventListener("blur", updateNavTime);
 
 btnGo.addEventListener("click", ()=>{
   const addr = fAddr.value.trim();
-  if(!addr){
-    alert("Сначала введите адрес");
-    return;
-  }
+  if(!addr){ alert("Сначала введите адрес"); return; }
   openNavigator(addr);
 });
 
 typeWork.addEventListener("click", ()=> setDayType("work"));
 typeOff.addEventListener("click", ()=> setDayType("off"));
 
-btnCancel.addEventListener("click", ()=>{
-  overlay.classList.remove("show");
-});
-
-overlay.addEventListener("click", (ev)=>{
-  if(ev.target === overlay) overlay.classList.remove("show");
-});
+btnCancel.addEventListener("click", ()=>{ overlay.classList.remove("show"); });
+overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) overlay.classList.remove("show"); });
 
 btnAddTask.addEventListener("click", ()=>{
   clearForm();
@@ -1266,9 +1162,7 @@ btnSave.addEventListener("click", ()=>{
     title: fTitle.value.trim(),
     text: fText.value.trim(),
     addr: fAddr.value.trim(),
-    total,
-    advance,
-    rest,
+    total, advance, rest,
     phone: fPhone.value.trim() === "+7" ? "" : fPhone.value.trim(),
     time: fTime.value,
     note: fNote.value.trim()
@@ -1276,10 +1170,7 @@ btnSave.addEventListener("click", ()=>{
 
   const isEmpty = !entry.name && !entry.title && !entry.text && !entry.addr && !entry.phone && !entry.note
                   && entry.total === "" && entry.advance === "";
-  if(isEmpty){
-    alert("Заполните хотя бы одно поле");
-    return;
-  }
+  if(isEmpty){ alert("Заполните хотя бы одно поле"); return; }
 
   if(editingEntryIndex>=0){
     day.entries[editingEntryIndex] = entry;
@@ -1287,6 +1178,7 @@ btnSave.addEventListener("click", ()=>{
     day.entries.push(entry);
   }
 
+  editingEntryIndex = -1;
   saveLocal();
   schedulePush();
   renderAll();
@@ -1316,10 +1208,12 @@ btnNext.addEventListener("click", ()=>{
   userWeekChanged = true;
   renderGrid();
 });
+btnTodayTop.addEventListener("click", ()=>{
+  currentWeekStart = startOfWeek(new Date());
+  userWeekChanged = false;
+  renderAll();
+});
 
-/* ============================================================
-   СИНХРОНИЗАЦИЯ UI
-   ============================================================ */
 document.getElementById("btnSyncSave").addEventListener("click", async ()=>{
   const bucket = document.getElementById("syncBucket").value.trim();
   const keyId = document.getElementById("syncKeyId").value.trim();
@@ -1340,86 +1234,52 @@ document.getElementById("btnSyncSave").addEventListener("click", async ()=>{
   pullNow(true);
 });
 
-document.getElementById("btnSyncPull").addEventListener("click", async ()=>{
-  await pullNow(false);
-});
+document.getElementById("btnSyncPull").addEventListener("click", async ()=>{ await pullNow(false); });
+document.getElementById("btnSyncUpload").addEventListener("click", async ()=>{ await forcePush(); });
+document.getElementById("btnSyncPullForce").addEventListener("click", async ()=>{ await forcePull(); });
 
-document.getElementById("btnSyncUpload").addEventListener("click", async ()=>{
-  await forcePush();
-});
-
-document.getElementById("btnSyncPullForce").addEventListener("click", async ()=>{
-  await forcePull();
-});
-
-/* ============================================================
-   PWA: баннер
-   ============================================================ */
 let deferredInstallPrompt = null;
-
 window.addEventListener("beforeinstallprompt", (e)=>{
   e.preventDefault();
   deferredInstallPrompt = e;
-  const dismissed = localStorage.getItem(LS_INSTALL_DISMISSED) === "1";
-  if(!dismissed) showInstallBanner();
+  if(localStorage.getItem(LS_INSTALL_DISMISSED) !== "1") showInstallBanner();
 });
-
 function showInstallBanner(){
   const b = document.getElementById("installBanner");
   if(localStorage.getItem(LS_INSTALL_DISMISSED) === "1") return;
   const hint = document.getElementById("installHint");
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-  if(isIOS){
-    hint.textContent = "В Safari: «Поделиться» → «На экран „Домой“»";
-  }else if(deferredInstallPrompt){
-    hint.textContent = "Нажмите «Да» — добавим иконку на главный экран";
-  }else{
-    hint.textContent = "Меню браузера → «Установить приложение» / «На главный экран»";
-  }
+  if(isIOS){ hint.textContent = "В Safari: «Поделиться» → «На экран „Домой“»"; }
+  else if(deferredInstallPrompt){ hint.textContent = "Нажмите «Да» — добавим иконку на главный экран"; }
+  else { hint.textContent = "Меню браузера → «Установить приложение» / «На главный экран»"; }
   b.classList.add("show");
 }
-
 document.getElementById("installNo").addEventListener("click", ()=>{
   document.getElementById("installBanner").classList.remove("show");
   localStorage.setItem(LS_INSTALL_DISMISSED, "1");
 });
-
 document.getElementById("installYes").addEventListener("click", async ()=>{
   if(deferredInstallPrompt){
     deferredInstallPrompt.prompt();
     const { outcome } = await deferredInstallPrompt.userChoice;
-    if(outcome === "accepted"){
-      document.getElementById("installBanner").classList.remove("show");
-    }
+    if(outcome === "accepted") document.getElementById("installBanner").classList.remove("show");
     deferredInstallPrompt = null;
   }else{
     document.getElementById("installHint").textContent =
       "В меню браузера выберите «На главный экран» / «Установить приложение»";
   }
 });
-
 setTimeout(()=>{
   if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)){
-    if(localStorage.getItem(LS_INSTALL_DISMISSED) !== "1"){
-      showInstallBanner();
-    }
+    if(localStorage.getItem(LS_INSTALL_DISMISSED) !== "1") showInstallBanner();
   }
 }, 2000);
 
-/* ============================================================
-   СТАРТ — ВАЖЕН ПОРЯДОК
-   ============================================================ */
 loadLocal();
-loadSyncCfg();   // ключи + заполнение полей
+loadSyncCfg();
 purgePast();
 renderAll();
 updateSyncTimes();
-
-if(document.readyState === "loading"){
-  document.addEventListener("DOMContentLoaded", ()=>{ renderAll(); });
-}else{
-  renderAll();
-}
 
 let lastRenderDay = new Date();
 setInterval(()=>{
@@ -1436,14 +1296,10 @@ document.addEventListener("visibilitychange", ()=>{
 });
 
 if(sync.bucket && sync.keyId && sync.keySecret){
-  (async()=>{
-    await pullNow(true);
-    setSyncStatus("Автосинхронизация активна ✓","ok");
-  })();
+  (async()=>{ await pullNow(true); setSyncStatus("Автосинхронизация активна ✓","ok"); })();
   setInterval(()=>pullNow(true), 30000);
 }else{
-  setSyncStatus("Локальный режим — ключи не заданы","err");
-  console.log("[sync] sync пустой:", sync);
+  setSyncStatus("Локальный режим — введите ключи в блоке синхронизации","err");
 }
 </script>
 </body>
