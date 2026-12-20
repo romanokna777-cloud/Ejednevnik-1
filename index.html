@@ -476,7 +476,7 @@ const buyClose    = document.getElementById("buyClose");
    ХРАНИЛИЩЕ
    ============================================================ */
 const LS_KEY = "grafik_works_v19";
-const LS_SYNC = "grafik_sync_s3_v2";
+const LS_SYNC = "grafik_sync_s3_v3";
 const LS_OLD_SYNC = "grafik_sync_v19";
 const LS_YK = "grafik_yandex_key";
 const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
@@ -515,9 +515,10 @@ function updateSyncTimes(){
 let sync = { bucket:"", keyId:"", keySecret:"", tenantId:"", endpoint:"", region:"" };
 
 function loadSyncCfg(){
-  // Удаляем старый ключ JSONBin, чтобы не мешал
+  // Удаляем старый ключ JSONBin
   try{ localStorage.removeItem(LS_OLD_SYNC); }catch(e){}
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
+  // Принудительно ставим DEFAULT_S3, если что-то пусто
   if(!sync.bucket || !sync.keyId || !sync.keySecret || !sync.tenantId){
     sync = { ...DEFAULT_S3 };
     saveSyncCfg();
@@ -641,30 +642,25 @@ function schedulePush(){
 /* --- Слияние данных (побеждает свежая запись) --- */
 function mergeStates(local, remote){
   const out = { days: {}, buy: [], forget: [], updatedAt: Math.max(local.updatedAt||0, remote.updatedAt||0) };
-  // Дни: объединяем по дате
   const allDates = new Set([...Object.keys(local.days||{}), ...Object.keys(remote.days||{})]);
   for(const iso of allDates){
     const l = local.days?.[iso];
     const r = remote.days?.[iso];
     if(!l){ out.days[iso] = r; continue; }
     if(!r){ out.days[iso] = l; continue; }
-    // Если у одного пусто, а у другого есть — берём непустое
     const lHas = (l.entries||[]).length > 0;
     const rHas = (r.entries||[]).length > 0;
     if(lHas && !rHas){ out.days[iso] = l; continue; }
     if(!lHas && rHas){ out.days[iso] = r; continue; }
-    // Если оба непустые — берём тот, что позже (по updatedAt дня, если есть)
     const lTime = l.updatedAt || 0;
     const rTime = r.updatedAt || 0;
     if(rTime >= lTime) out.days[iso] = r;
     else out.days[iso] = l;
   }
-  // Buy: объединяем по тексту
   const buyMap = new Map();
   for(const it of (local.buy||[])) buyMap.set(it.text, it);
   for(const it of (remote.buy||[])) buyMap.set(it.text, it);
   out.buy = Array.from(buyMap.values());
-  // Forget: объединяем по тексту
   const forgetMap = new Map();
   for(const it of (local.forget||[])) forgetMap.set(it.text, it);
   for(const it of (remote.forget||[])) forgetMap.set(it.text, it);
@@ -680,7 +676,6 @@ async function pullNow(silent){
     if(remote && remote.state && remote.state.days){
       remoteUpdatedAt = remote.state.updatedAt || 0;
       updateSyncTimes();
-      // Слияние: побеждает свежая запись
       const merged = mergeStates(state, remote.state);
       const changed = JSON.stringify(merged.days) !== JSON.stringify(state.days)
                    || JSON.stringify(merged.buy) !== JSON.stringify(state.buy)
@@ -798,6 +793,7 @@ function fmtMoney(v){
    ============================================================ */
 let currentMonthStart = startOfMonth(new Date());
 let currentWeekStart = startOfWeek(new Date());
+let userWeekChanged = false; // флаг: пользователь листал недели
 
 function renderHeader(){
   const today = new Date();
@@ -843,7 +839,9 @@ function renderGrid(){
   const today = new Date(); today.setHours(0,0,0,0);
   const todayISO = toISO(today);
 
-  const ws = startOfWeek(new Date());
+  // Если пользователь листал — используем currentWeekStart, иначе — текущую неделю
+  const ws = userWeekChanged ? currentWeekStart : startOfWeek(new Date());
+  currentWeekStart = ws;
   weekLabel.textContent = MONTHS_NOM[ws.getMonth()] + " " + ws.getFullYear();
 
   let html = "";
@@ -914,14 +912,13 @@ function renderBuy(){
 }
 
 function renderAll(){
-  try{
-    renderHeader();
-    renderGrid();
-    renderBuy();
-    renderForget();
-    if(overlay.classList.contains("show") && editingISO) renderDayEntries();
-  }catch(err){
-    console.error("[renderAll] ошибка:", err);
+  // Каждый блок — в своём try/catch, чтобы ошибка в одном не ломала остальные
+  try{ renderHeader(); }catch(err){ console.error("[renderHeader] ошибка:", err); }
+  try{ renderGrid(); }catch(err){ console.error("[renderGrid] ошибка:", err); }
+  try{ renderBuy(); }catch(err){ console.error("[renderBuy] ошибка:", err); }
+  try{ renderForget(); }catch(err){ console.error("[renderForget] ошибка:", err); }
+  if(overlay.classList.contains("show") && editingISO){
+    try{ renderDayEntries(); }catch(err){ console.error("[renderDayEntries] ошибка:", err); }
   }
 }
 
@@ -1328,10 +1325,12 @@ function deleteEntry(idx){
    ============================================================ */
 btnPrev.addEventListener("click", ()=>{
   currentWeekStart = addDays(currentWeekStart, -7);
+  userWeekChanged = true;
   renderGrid();
 });
 btnNext.addEventListener("click", ()=>{
   currentWeekStart = addDays(currentWeekStart, 7);
+  userWeekChanged = true;
   renderGrid();
 });
 
