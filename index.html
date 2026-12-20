@@ -41,6 +41,7 @@
     cursor:pointer;background:var(--card2);color:var(--text);transition:.15s;
     border:1px solid var(--border);user-select:none;-webkit-user-select:none;}
   .btn:active{transform:scale(.97)}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
   .btn.primary{background:var(--today);color:#0d0d0f;border-color:var(--today)}
   .btn.work{background:var(--work);color:#fff;border-color:var(--work)}
   .btn.off{background:var(--off);color:#0d0d0f;border-color:var(--off)}
@@ -475,7 +476,8 @@ const buyClose    = document.getElementById("buyClose");
    ХРАНИЛИЩЕ
    ============================================================ */
 const LS_KEY = "grafik_works_v19";
-const LS_SYNC = "grafik_sync_s3_v1";
+const LS_SYNC = "grafik_sync_s3_v2";
+const LS_OLD_SYNC = "grafik_sync_v19";
 const LS_YK = "grafik_yandex_key";
 const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
 
@@ -513,8 +515,9 @@ function updateSyncTimes(){
 let sync = { bucket:"", keyId:"", keySecret:"", tenantId:"", endpoint:"", region:"" };
 
 function loadSyncCfg(){
+  // Удаляем старый ключ JSONBin, чтобы не мешал
+  try{ localStorage.removeItem(LS_OLD_SYNC); }catch(e){}
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
-  // Если пусто — подставляем вшитые значения
   if(!sync.bucket || !sync.keyId || !sync.keySecret || !sync.tenantId){
     sync = { ...DEFAULT_S3 };
     saveSyncCfg();
@@ -535,9 +538,6 @@ async function sha256Hex(data){
   const enc = new TextEncoder();
   const hash = await crypto.subtle.digest("SHA-256", enc.encode(data));
   return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2,"0")).join("");
-}
-function toHex(str){
-  return Array.from(new TextEncoder().encode(str)).map(b => b.toString(16).padStart(2,"0")).join("");
 }
 
 async function signS3Request(method, path, body){
@@ -638,6 +638,40 @@ function schedulePush(){
   }, 700);
 }
 
+/* --- Слияние данных (побеждает свежая запись) --- */
+function mergeStates(local, remote){
+  const out = { days: {}, buy: [], forget: [], updatedAt: Math.max(local.updatedAt||0, remote.updatedAt||0) };
+  // Дни: объединяем по дате
+  const allDates = new Set([...Object.keys(local.days||{}), ...Object.keys(remote.days||{})]);
+  for(const iso of allDates){
+    const l = local.days?.[iso];
+    const r = remote.days?.[iso];
+    if(!l){ out.days[iso] = r; continue; }
+    if(!r){ out.days[iso] = l; continue; }
+    // Если у одного пусто, а у другого есть — берём непустое
+    const lHas = (l.entries||[]).length > 0;
+    const rHas = (r.entries||[]).length > 0;
+    if(lHas && !rHas){ out.days[iso] = l; continue; }
+    if(!lHas && rHas){ out.days[iso] = r; continue; }
+    // Если оба непустые — берём тот, что позже (по updatedAt дня, если есть)
+    const lTime = l.updatedAt || 0;
+    const rTime = r.updatedAt || 0;
+    if(rTime >= lTime) out.days[iso] = r;
+    else out.days[iso] = l;
+  }
+  // Buy: объединяем по тексту
+  const buyMap = new Map();
+  for(const it of (local.buy||[])) buyMap.set(it.text, it);
+  for(const it of (remote.buy||[])) buyMap.set(it.text, it);
+  out.buy = Array.from(buyMap.values());
+  // Forget: объединяем по тексту
+  const forgetMap = new Map();
+  for(const it of (local.forget||[])) forgetMap.set(it.text, it);
+  for(const it of (remote.forget||[])) forgetMap.set(it.text, it);
+  out.forget = Array.from(forgetMap.values());
+  return out;
+}
+
 async function pullNow(silent){
   if(!sync.bucket || !sync.keyId || !sync.keySecret) return;
   try{
@@ -646,16 +680,20 @@ async function pullNow(silent){
     if(remote && remote.state && remote.state.days){
       remoteUpdatedAt = remote.state.updatedAt || 0;
       updateSyncTimes();
-      if((remote.state.updatedAt||0) > (state.updatedAt||0)){
-        state = remote.state;
-        if(!state.buy) state.buy = [];
-        if(!state.forget) state.forget = [];
+      // Слияние: побеждает свежая запись
+      const merged = mergeStates(state, remote.state);
+      const changed = JSON.stringify(merged.days) !== JSON.stringify(state.days)
+                   || JSON.stringify(merged.buy) !== JSON.stringify(state.buy)
+                   || JSON.stringify(merged.forget) !== JSON.stringify(state.forget);
+      if(changed){
+        state = merged;
         saveLocal();
         purgePast();
         renderAll();
         setSyncStatus("Обновлено с сервера ✓","ok");
+        schedulePush();
       }else if(!silent){
-        setSyncStatus("Локальные данные новее","ok");
+        setSyncStatus("Данные актуальны","ok");
       }
     }
   }catch(e){
@@ -671,9 +709,8 @@ async function forcePull(){
     const remote = await apiGet();
     if(remote && remote.state && remote.state.days){
       remoteUpdatedAt = remote.state.updatedAt || 0;
-      state = remote.state;
-      if(!state.buy) state.buy = [];
-      if(!state.forget) state.forget = [];
+      const merged = mergeStates(state, remote.state);
+      state = merged;
       saveLocal();
       purgePast();
       renderAll();
