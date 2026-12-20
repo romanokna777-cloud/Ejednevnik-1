@@ -312,10 +312,11 @@
 
 <!-- БЛОК СИНХРОНИЗАЦИИ -->
 <details class="sync-box">
-  <summary>⚙️ Синхронизация (автоматическая)</summary>
-  <div class="field"><label>JSONBin Key</label><input id="syncKey" placeholder="Master Key или Access Key"></div>
-  <div class="field"><label>Bin ID</label><input id="syncBin" placeholder="создаётся автоматически"></div>
-  <div class="field"><label>Яндекс API-ключ (необязательно, для времени в пути)</label><input id="yandexKey" placeholder="Ключ JavaScript API + Геокодер"></div>
+  <summary>⚙️ Синхронизация (Cloud.ru S3)</summary>
+  <div class="field"><label>Bucket</label><input id="syncBucket" placeholder="grafik-works"></div>
+  <div class="field"><label>Key ID</label><input id="syncKeyId" placeholder="Key ID"></div>
+  <div class="field"><label>Key Secret</label><input id="syncKeySecret" placeholder="Key Secret"></div>
+  <div class="field"><label>Tenant ID</label><input id="syncTenant" placeholder="Tenant ID"></div>
   <div class="modal-actions">
     <button class="btn primary small" id="btnSyncSave">Подключить</button>
     <button class="btn small" id="btnSyncPull">Загрузить сейчас</button>
@@ -414,11 +415,15 @@
 
 <script>
 /* ============================================================
-   ВШИТЫЕ НАСТРОЙКИ СИНХРОНИЗАЦИИ
+   ВШИТЫЕ НАСТРОЙКИ СИНХРОНИЗАЦИИ (Cloud.ru S3)
    ============================================================ */
-const DEFAULT_SYNC = {
-  key: "$2a$10$krt8vzZ8w0IGdo5NwOx4wOqIwynFAFSOCUR.D1.R9m8KIgHKmW..S",
-  bin: "6b25a0ce1b791d55a1fdc371"
+const DEFAULT_S3 = {
+  bucket: "grafik-works",
+  keyId: "a3dd3d3a5e78f1ed891f6675f5e070ac",
+  keySecret: "bf2fd8d16cb84fcb05dbe4a4c88e8b3c",
+  tenantId: "20ee49ca-0a04-4c07-96b0-0aab195991e3",
+  endpoint: "https://s3.cloud.ru",
+  region: "ru-central-1"
 };
 
 /* ============================================================
@@ -470,7 +475,7 @@ const buyClose    = document.getElementById("buyClose");
    ХРАНИЛИЩЕ
    ============================================================ */
 const LS_KEY = "grafik_works_v19";
-const LS_SYNC = "grafik_sync_v19";
+const LS_SYNC = "grafik_sync_s3_v1";
 const LS_YK = "grafik_yandex_key";
 const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
 
@@ -502,56 +507,124 @@ function updateSyncTimes(){
   syncTimesEl.textContent = "Локально: " + fmt(state.updatedAt) + " · На сервере: " + fmt(remoteUpdatedAt);
 }
 
-/* ---------- Синхронизация ---------- */
-let sync = { key:"", bin:"" };
+/* ============================================================
+   СИНХРОНИЗАЦИЯ Cloud.ru S3 (AWS Signature V4)
+   ============================================================ */
+let sync = { bucket:"", keyId:"", keySecret:"", tenantId:"", endpoint:"", region:"" };
+
 function loadSyncCfg(){
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
-  if((!sync.key || !sync.bin) && DEFAULT_SYNC.key && DEFAULT_SYNC.bin){
-    sync.key = DEFAULT_SYNC.key;
-    sync.bin = DEFAULT_SYNC.bin;
+  // Если пусто — подставляем вшитые значения
+  if(!sync.bucket || !sync.keyId || !sync.keySecret || !sync.tenantId){
+    sync = { ...DEFAULT_S3 };
     saveSyncCfg();
   }
 }
 function saveSyncCfg(){ localStorage.setItem(LS_SYNC, JSON.stringify(sync)); }
 
-async function apiCreateBin(){
-  const res = await fetch("https://api.jsonbin.io/v3/b", {
-    method:"POST",
-    headers:{"Content-Type":"application/json","X-Master-Key":sync.key,"X-Bin-Name":"grafik-works"},
-    body: JSON.stringify({ state })
-  });
-  if(!res.ok) throw new Error("create "+res.status);
-  const j = await res.json();
-  sync.bin = j.metadata.id;
-  saveSyncCfg();
-  return sync.bin;
+/* --- Подпись AWS SigV4 --- */
+async function hmac(key, data){
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, enc.encode(data));
+  return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2,"0")).join("");
 }
+async function sha256Hex(data){
+  const enc = new TextEncoder();
+  const hash = await crypto.subtle.digest("SHA-256", enc.encode(data));
+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2,"0")).join("");
+}
+function toHex(str){
+  return Array.from(new TextEncoder().encode(str)).map(b => b.toString(16).padStart(2,"0")).join("");
+}
+
+async function signS3Request(method, path, body){
+  const accessKey = sync.tenantId + ":" + sync.keyId;
+  const secretKey = sync.keySecret;
+  const region = sync.region || "ru-central-1";
+  const service = "s3";
+  const host = new URL(sync.endpoint).host;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0,8);
+
+  const payloadHash = body ? await sha256Hex(body) : await sha256Hex("");
+
+  const canonicalHeaders =
+    "host:" + host + "\n" +
+    "x-amz-content-sha256:" + payloadHash + "\n" +
+    "x-amz-date:" + amzDate + "\n";
+  const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+
+  const canonicalRequest =
+    method + "\n" +
+    path + "\n" +
+    "" + "\n" +
+    canonicalHeaders + "\n" +
+    signedHeaders + "\n" +
+    payloadHash;
+
+  const credentialScope = dateStamp + "/" + region + "/" + service + "/aws4_request";
+  const stringToSign =
+    "AWS4-HMAC-SHA256\n" +
+    amzDate + "\n" +
+    credentialScope + "\n" +
+    await sha256Hex(canonicalRequest);
+
+  const kDate = await hmac("AWS4" + secretKey, dateStamp);
+  const kRegion = await hmac(kDate, region);
+  const kService = await hmac(kRegion, service);
+  const kSigning = await hmac(kService, "aws4_request");
+  const signature = await hmac(kSigning, stringToSign);
+
+  const authorization =
+    "AWS4-HMAC-SHA256 Credential=" + accessKey + "/" + credentialScope +
+    ", SignedHeaders=" + signedHeaders +
+    ", Signature=" + signature;
+
+  return {
+    "Authorization": authorization,
+    "x-amz-date": amzDate,
+    "x-amz-content-sha256": payloadHash,
+    "Host": host
+  };
+}
+
+function s3Url(){
+  return sync.endpoint.replace(/\/$/,"") + "/" + sync.bucket + "/state.json";
+}
+function s3Path(){
+  return "/" + sync.bucket + "/state.json";
+}
+
+async function apiGet(){
+  if(!sync.bucket || !sync.keyId || !sync.keySecret) return null;
+  const headers = await signS3Request("GET", s3Path(), null);
+  const res = await fetch(s3Url(), { method:"GET", headers });
+  if(res.status === 404) return null;
+  if(!res.ok) throw new Error("get "+res.status);
+  const text = await res.text();
+  try{ return JSON.parse(text); }catch(e){ return null; }
+}
+
 async function apiPut(){
-  if(!sync.key || !sync.bin) return;
+  if(!sync.bucket || !sync.keyId || !sync.keySecret) return;
   state.updatedAt = Date.now();
-  const res = await fetch("https://api.jsonbin.io/v3/b/"+sync.bin, {
-    method:"PUT",
-    headers:{"Content-Type":"application/json","X-Master-Key":sync.key},
-    body: JSON.stringify({ state })
-  });
+  const body = JSON.stringify({ state });
+  const headers = await signS3Request("PUT", s3Path(), body);
+  headers["Content-Type"] = "application/json";
+  const res = await fetch(s3Url(), { method:"PUT", headers, body });
   if(!res.ok) throw new Error("put "+res.status);
   localStorage.setItem(LS_KEY, JSON.stringify({ state }));
   updateSyncTimes();
   console.log("[apiPut] OK, updatedAt =", state.updatedAt);
 }
-async function apiGet(){
-  if(!sync.key || !sync.bin) return null;
-  const res = await fetch("https://api.jsonbin.io/v3/b/"+sync.bin+"/latest", {
-    headers:{"X-Master-Key":sync.key}
-  });
-  if(!res.ok) throw new Error("get "+res.status);
-  const j = await res.json();
-  return (j.record && j.record.state) ? j.record.state : (j.record || null);
-}
 
 let syncTimer=null;
 function schedulePush(){
-  if(!sync.key || !sync.bin) return;
+  if(!sync.bucket || !sync.keyId || !sync.keySecret) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async ()=>{
     try{
@@ -566,15 +639,15 @@ function schedulePush(){
 }
 
 async function pullNow(silent){
-  if(!sync.key || !sync.bin) return;
+  if(!sync.bucket || !sync.keyId || !sync.keySecret) return;
   try{
     if(!silent) setSyncStatus("Загружаю…");
     const remote = await apiGet();
-    if(remote && remote.days){
-      remoteUpdatedAt = remote.updatedAt || 0;
+    if(remote && remote.state && remote.state.days){
+      remoteUpdatedAt = remote.state.updatedAt || 0;
       updateSyncTimes();
-      if((remote.updatedAt||0) > (state.updatedAt||0)){
-        state = remote;
+      if((remote.state.updatedAt||0) > (state.updatedAt||0)){
+        state = remote.state;
         if(!state.buy) state.buy = [];
         if(!state.forget) state.forget = [];
         saveLocal();
@@ -592,13 +665,13 @@ async function pullNow(silent){
 }
 
 async function forcePull(){
-  if(!sync.key || !sync.bin){ setSyncStatus("Нет настроек синхронизации","err"); return; }
+  if(!sync.bucket || !sync.keyId || !sync.keySecret){ setSyncStatus("Нет настроек синхронизации","err"); return; }
   try{
     setSyncStatus("Загружаю (принудительно)…");
     const remote = await apiGet();
-    if(remote && remote.days){
-      remoteUpdatedAt = remote.updatedAt || 0;
-      state = remote;
+    if(remote && remote.state && remote.state.days){
+      remoteUpdatedAt = remote.state.updatedAt || 0;
+      state = remote.state;
       if(!state.buy) state.buy = [];
       if(!state.forget) state.forget = [];
       saveLocal();
@@ -615,7 +688,7 @@ async function forcePull(){
 }
 
 async function forcePush(){
-  if(!sync.key || !sync.bin){ setSyncStatus("Нет настроек синхронизации","err"); return; }
+  if(!sync.bucket || !sync.keyId || !sync.keySecret){ setSyncStatus("Нет настроек синхронизации","err"); return; }
   try{
     setSyncStatus("Отправляю (принудительно)…");
     await apiPut();
@@ -1228,8 +1301,10 @@ btnNext.addEventListener("click", ()=>{
 /* ============================================================
    СИНХРОНИЗАЦИЯ UI
    ============================================================ */
-document.getElementById("syncKey").value = sync.key || "";
-document.getElementById("syncBin").value = sync.bin || "";
+document.getElementById("syncBucket").value = sync.bucket || "";
+document.getElementById("syncKeyId").value = sync.keyId || "";
+document.getElementById("syncKeySecret").value = sync.keySecret || "";
+document.getElementById("syncTenant").value = sync.tenantId || "";
 document.getElementById("yandexKey").value = yandexKey || "";
 
 document.getElementById("yandexKey").addEventListener("input", (e)=>{
@@ -1238,22 +1313,22 @@ document.getElementById("yandexKey").addEventListener("input", (e)=>{
 });
 
 document.getElementById("btnSyncSave").addEventListener("click", async ()=>{
-  const key = document.getElementById("syncKey").value.trim();
-  let bin = document.getElementById("syncBin").value.trim();
-  if(!key){ setSyncStatus("Введите ключ JSONBin","err"); return; }
-  sync.key = key; sync.bin = bin;
-  saveSyncCfg();
-  try{
-    if(!sync.bin){
-      setSyncStatus("Создаю корзину…");
-      await apiCreateBin();
-      document.getElementById("syncBin").value = sync.bin;
-    }
-    await apiPut();
-    setSyncStatus("Автосинхронизация включена ✓","ok");
-  }catch(e){
-    setSyncStatus("Ошибка: "+e.message,"err");
+  const bucket = document.getElementById("syncBucket").value.trim();
+  const keyId = document.getElementById("syncKeyId").value.trim();
+  const keySecret = document.getElementById("syncKeySecret").value.trim();
+  const tenantId = document.getElementById("syncTenant").value.trim();
+  if(!bucket || !keyId || !keySecret || !tenantId){
+    setSyncStatus("Заполните все поля","err");
+    return;
   }
+  sync.bucket = bucket;
+  sync.keyId = keyId;
+  sync.keySecret = keySecret;
+  sync.tenantId = tenantId;
+  sync.endpoint = "https://s3.cloud.ru";
+  sync.region = "ru-central-1";
+  saveSyncCfg();
+  setSyncStatus("Автосинхронизация включена ✓","ok");
 });
 
 document.getElementById("btnSyncPull").addEventListener("click", async ()=>{
@@ -1345,7 +1420,7 @@ document.addEventListener("visibilitychange", ()=>{
   if(!document.hidden){ purgePast(); renderAll(); pullNow(true); }
 });
 
-if(sync.key && sync.bin){
+if(sync.bucket && sync.keyId && sync.keySecret){
   (async()=>{
     await pullNow(true);
     setSyncStatus("Автосинхронизация активна ✓","ok");
