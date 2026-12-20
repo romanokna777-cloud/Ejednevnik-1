@@ -300,7 +300,7 @@ def send_email_brevo(subject, text, html):
     sender = os.getenv("MAIL_FROM") or os.getenv("SMTP_USER") or os.getenv("MAIL_TO")
     to = [a.strip() for a in os.environ["MAIL_TO"].split(",") if a.strip()]
     payload = json.dumps({
-        "sender": {"email": sender, "name": "График работ"},
+        "sender": {"email": sender, "name": "ЕЖЕДНЕВНИК"},
         "to": [{"email": t} for t in to],
         "subject": subject,
         "textContent": text,
