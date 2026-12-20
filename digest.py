@@ -231,7 +231,7 @@ def build_digest(state, today=None):
         lines += ["", "⭐ НЕ ЗАБЫТЬ"] + [f" • {t}" for t in forget]
     if buy:
         lines += ["", "📦 КУПИТЬ"] + [f" • {t}" for t in buy]
-    lines += ["", "—", "Ежедневник: https://grafik-works.s3-website.cloud.ru/index.html"]
+    lines += ["", "—", "ЕЖЕДНЕВНИК: https://grafik-works.s3-website.cloud.ru/index.html"]
 
     text = "\n".join(lines).strip() + "\n"
     n_today = len(((st.get("days") or {}).get(today.isoformat()) or {}).get("entries") or [])
