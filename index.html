@@ -323,8 +323,8 @@
     <button class="btn small" id="btnSyncPull">Загрузить сейчас</button>
   </div>
   <div class="modal-actions" style="margin-top:6px">
-    <button class="btn small" id="btnSyncForcePull">⬇️ Загрузить с сервера (принудительно)</button>
-    <button class="btn small" id="btnSyncForcePush">⬆️ Отправить сейчас</button>
+    <button class="btn small" id="btnSyncUpload">📤 Выгрузить на сервер</button>
+    <button class="btn small" id="btnSyncPullForce">⬇️ Загрузить с сервера (принудительно)</button>
   </div>
   <div class="sync-status" id="syncStatus">Локальный режим</div>
   <div class="sync-times" id="syncTimes"></div>
@@ -476,7 +476,7 @@ const buyClose    = document.getElementById("buyClose");
    ХРАНИЛИЩЕ
    ============================================================ */
 const LS_KEY = "grafik_works_v19";
-const LS_SYNC = "grafik_sync_s3_v3";
+const LS_SYNC = "grafik_sync_s3_v4";
 const LS_OLD_SYNC = "grafik_sync_v19";
 const LS_YK = "grafik_yandex_key";
 const LS_INSTALL_DISMISSED = "grafik_install_dismissed";
@@ -515,18 +515,20 @@ function updateSyncTimes(){
 let sync = { bucket:"", keyId:"", keySecret:"", tenantId:"", endpoint:"", region:"" };
 
 function loadSyncCfg(){
-  // Удаляем старый ключ JSONBin
   try{ localStorage.removeItem(LS_OLD_SYNC); }catch(e){}
   try{ const raw=localStorage.getItem(LS_SYNC); if(raw) sync=JSON.parse(raw); }catch(e){}
-  // Принудительно ставим DEFAULT_S3, если что-то пусто
   if(!sync.bucket || !sync.keyId || !sync.keySecret || !sync.tenantId){
     sync = { ...DEFAULT_S3 };
     saveSyncCfg();
   }
+  const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.value = val || ""; };
+  setVal("syncBucket", sync.bucket);
+  setVal("syncKeyId", sync.keyId);
+  setVal("syncKeySecret", sync.keySecret);
+  setVal("syncTenant", sync.tenantId);
 }
 function saveSyncCfg(){ localStorage.setItem(LS_SYNC, JSON.stringify(sync)); }
 
-/* --- Подпись AWS SigV4 --- */
 async function hmac(key, data){
   const enc = new TextEncoder();
   const cryptoKey = await crypto.subtle.importKey(
@@ -639,7 +641,6 @@ function schedulePush(){
   }, 700);
 }
 
-/* --- Слияние данных (побеждает свежая запись) --- */
 function mergeStates(local, remote){
   const out = { days: {}, buy: [], forget: [], updatedAt: Math.max(local.updatedAt||0, remote.updatedAt||0) };
   const allDates = new Set([...Object.keys(local.days||{}), ...Object.keys(remote.days||{})]);
@@ -722,12 +723,12 @@ async function forcePull(){
 async function forcePush(){
   if(!sync.bucket || !sync.keyId || !sync.keySecret){ setSyncStatus("Нет настроек синхронизации","err"); return; }
   try{
-    setSyncStatus("Отправляю (принудительно)…");
+    setSyncStatus("Выгружаю на сервер…");
     await apiPut();
-    setSyncStatus("Отправлено на сервер (принудительно) ✓","ok");
+    setSyncStatus("Выгружено на сервер ✓","ok");
   }catch(e){
     console.error("[forcePush] ошибка:", e);
-    setSyncStatus("Ошибка отправки: "+e.message,"err");
+    setSyncStatus("Ошибка выгрузки: "+e.message,"err");
   }
 }
 
@@ -736,9 +737,6 @@ function setSyncStatus(t, cls){
   syncStatusEl.className = "sync-status " + (cls||"");
 }
 
-/* ============================================================
-   ДАТЫ
-   ============================================================ */
 function pad(n){ return String(n).padStart(2,"0"); }
 function toISO(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
 function fromISO(s){ const p=s.split("-").map(Number); return new Date(p[0],p[1]-1,p[2]); }
@@ -759,9 +757,6 @@ const MONTHS_NOM = ["Январь","Февраль","Март","Апрель","�
 
 function fmtHuman(d){ return d.getDate()+" "+MONTHS[d.getMonth()]+" "+d.getFullYear(); }
 
-/* ============================================================
-   АВТООЧИСТКА
-   ============================================================ */
 function purgePast(){
   const today = new Date(); today.setHours(0,0,0,0);
   const todayISO = toISO(today);
@@ -788,12 +783,9 @@ function fmtMoney(v){
   return n.toLocaleString("ru-RU") + " ₽";
 }
 
-/* ============================================================
-   РЕНДЕР
-   ============================================================ */
 let currentMonthStart = startOfMonth(new Date());
 let currentWeekStart = startOfWeek(new Date());
-let userWeekChanged = false; // флаг: пользователь листал недели
+let userWeekChanged = false;
 
 function renderHeader(){
   const today = new Date();
@@ -839,7 +831,6 @@ function renderGrid(){
   const today = new Date(); today.setHours(0,0,0,0);
   const todayISO = toISO(today);
 
-  // Если пользователь листал — используем currentWeekStart, иначе — текущую неделю
   const ws = userWeekChanged ? currentWeekStart : startOfWeek(new Date());
   currentWeekStart = ws;
   weekLabel.textContent = MONTHS_NOM[ws.getMonth()] + " " + ws.getFullYear();
@@ -912,7 +903,6 @@ function renderBuy(){
 }
 
 function renderAll(){
-  // Каждый блок — в своём try/catch, чтобы ошибка в одном не ломала остальные
   try{ renderHeader(); }catch(err){ console.error("[renderHeader] ошибка:", err); }
   try{ renderGrid(); }catch(err){ console.error("[renderGrid] ошибка:", err); }
   try{ renderBuy(); }catch(err){ console.error("[renderBuy] ошибка:", err); }
@@ -990,9 +980,6 @@ buyList.addEventListener("click", (ev)=>{
   }
 });
 
-/* ============================================================
-   БЛОК 5 — СТРАНИЦА ДНЯ
-   ============================================================ */
 let editingISO = null;
 let editingType = null;
 let editingEntryIndex = -1;
@@ -1169,7 +1156,6 @@ fPhone.addEventListener("paste", (ev)=>{
   setTimeout(()=>{ try{ fPhone.setSelectionRange(fPhone.value.length, fPhone.value.length); }catch(e){} }, 0);
 });
 
-/* --- Действия --- */
 function openNavigator(addr){
   const q = encodeURIComponent(addr);
   const url = "https://yandex.ru/navi/?text=" + q;
@@ -1320,9 +1306,6 @@ function deleteEntry(idx){
   schedulePush();
 }
 
-/* ============================================================
-   НАВИГАЦИЯ
-   ============================================================ */
 btnPrev.addEventListener("click", ()=>{
   currentWeekStart = addDays(currentWeekStart, -7);
   userWeekChanged = true;
@@ -1337,17 +1320,6 @@ btnNext.addEventListener("click", ()=>{
 /* ============================================================
    СИНХРОНИЗАЦИЯ UI
    ============================================================ */
-document.getElementById("syncBucket").value = sync.bucket || "";
-document.getElementById("syncKeyId").value = sync.keyId || "";
-document.getElementById("syncKeySecret").value = sync.keySecret || "";
-document.getElementById("syncTenant").value = sync.tenantId || "";
-document.getElementById("yandexKey").value = yandexKey || "";
-
-document.getElementById("yandexKey").addEventListener("input", (e)=>{
-  yandexKey = e.target.value.trim();
-  localStorage.setItem(LS_YK, yandexKey);
-});
-
 document.getElementById("btnSyncSave").addEventListener("click", async ()=>{
   const bucket = document.getElementById("syncBucket").value.trim();
   const keyId = document.getElementById("syncKeyId").value.trim();
@@ -1365,18 +1337,19 @@ document.getElementById("btnSyncSave").addEventListener("click", async ()=>{
   sync.region = "ru-central-1";
   saveSyncCfg();
   setSyncStatus("Автосинхронизация включена ✓","ok");
+  pullNow(true);
 });
 
 document.getElementById("btnSyncPull").addEventListener("click", async ()=>{
   await pullNow(false);
 });
 
-document.getElementById("btnSyncForcePull").addEventListener("click", async ()=>{
-  await forcePull();
+document.getElementById("btnSyncUpload").addEventListener("click", async ()=>{
+  await forcePush();
 });
 
-document.getElementById("btnSyncForcePush").addEventListener("click", async ()=>{
-  await forcePush();
+document.getElementById("btnSyncPullForce").addEventListener("click", async ()=>{
+  await forcePull();
 });
 
 /* ============================================================
@@ -1434,13 +1407,19 @@ setTimeout(()=>{
 }, 2000);
 
 /* ============================================================
-   СТАРТ
+   СТАРТ — ВАЖЕН ПОРЯДОК
    ============================================================ */
 loadLocal();
-loadSyncCfg();
+loadSyncCfg();   // ключи + заполнение полей
 purgePast();
 renderAll();
 updateSyncTimes();
+
+if(document.readyState === "loading"){
+  document.addEventListener("DOMContentLoaded", ()=>{ renderAll(); });
+}else{
+  renderAll();
+}
 
 let lastRenderDay = new Date();
 setInterval(()=>{
@@ -1462,6 +1441,9 @@ if(sync.bucket && sync.keyId && sync.keySecret){
     setSyncStatus("Автосинхронизация активна ✓","ok");
   })();
   setInterval(()=>pullNow(true), 30000);
+}else{
+  setSyncStatus("Локальный режим — ключи не заданы","err");
+  console.log("[sync] sync пустой:", sync);
 }
 </script>
 </body>
