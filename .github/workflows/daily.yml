@@ -1,21 +1,39 @@
 name: Утренняя сводка
+
 on:
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "30 3 * * *"   # 06:30 МСК — работа на сегодня
+    - cron: "50 3 * * *"   # 06:50 МСК — повтор
+    - cron: "0 4 * * *"    # 07:00 МСК — погода
+    - cron: "20 4 * * *"   # 07:20 МСК — повтор
+    - cron: "30 4 * * *"   # 07:30 МСК — дорога
+    - cron: "50 4 * * *"   # 07:50 МСК — повтор
+    - cron: "0 15 * * *"   # 18:00 МСК — вечерняя сводка
+    - cron: "20 15 * * *"  # 18:20 МСК — повтор
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Что отправить сейчас"
+        default: auto
+        type: choice
+        options: [auto, morning, weather, route, evening]
+
 jobs:
-  digest:
+  send:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python digest.py --send-all --backup
+      - name: Скачать свежий скрипт и отправить
         env:
+          TZ: Europe/Moscow
+          RUN_MODE: ${{ github.event.inputs.mode || 'auto' }}
           S3_BUCKET: ${{ secrets.S3_BUCKET }}
           S3_KEY_ID: ${{ secrets.S3_KEY_ID }}
           S3_SECRET: ${{ secrets.S3_SECRET }}
           S3_TENANT: ${{ secrets.S3_TENANT }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          HOME_ADDRESS: ${{ secrets.HOME_ADDRESS }}
+        run: |
+          curl -fsSL --retry 3 "https://grafik-works.s3-website.cloud.ru/digest.py" -o digest.py
+          python3 digest.py --run "$RUN_MODE" --send-all --backup --once
